@@ -2,6 +2,7 @@ import express from "express";
 import { MongoClient, ObjectId } from "mongodb";
 import "dotenv/config";
 import cors from "cors";
+import { verifyToken } from "./middleware/verify-token.js";
 
 const app = express();
 const port = Number(process.env.PORT || 7000);
@@ -24,6 +25,18 @@ export async function connectToMongoDB() {
 const mongoClient = await connectToMongoDB();
 const db = mongoClient.db("booknook");
 const booksCollection = db.collection("books");
+const borrowsCollection = db.collection("borrows");
+const SEVEN_DAYS_IN_MS = 7 * 24 * 60 * 60 * 1000;
+const OWNER_COLLATION = { locale: "en", strength: 2 };
+
+await borrowsCollection.createIndex(
+  { userId: 1, bookId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { status: "active" },
+    name: "unique_active_borrow_per_user_book",
+  }
+);
 
 
 function getPayload(body) {
@@ -93,6 +106,8 @@ async function createBook(req, res) {
   if (parsed.error) return res.status(400).json({ error: parsed.error });
 
   const book = parsed.data;
+  book.userName = req.auth.userName;
+  book.userMail = req.auth.userEmail;
   const totalCopies = Number(book.totalCopies);
   if (!validCopyCount(totalCopies)) {
     return res.status(400).json({ error: "totalCopies must be a positive whole number." });
@@ -161,7 +176,11 @@ async function updateBook(req, res) {
   if (imageError) return res.status(400).json({ error: imageError });
 
   const bookId = new ObjectId(req.params.id);
-  const existingBook = await booksCollection.findOne({ _id: bookId });
+  const ownerFilter = { userMail: req.auth.userEmail };
+  const existingBook = await booksCollection.findOne(
+    { _id: bookId, ...ownerFilter },
+    { collation: OWNER_COLLATION }
+  );
   if (!existingBook) return res.status(404).json({ error: "Book not found." });
 
   if (updates.totalCopies !== undefined) {
@@ -189,9 +208,24 @@ async function updateBook(req, res) {
     updates.availableCopies = updates.totalCopies - borrowedCopies;
   }
 
-  const result = await booksCollection.updateOne({ _id: bookId }, { $set: updates });
+  const updateFilter = { _id: bookId, ...ownerFilter };
+  if (updates.totalCopies !== undefined) {
+    updateFilter.totalCopies = existingBook.totalCopies;
+    updateFilter.availableCopies =
+      existingBook.availableCopies === undefined
+        ? { $exists: false }
+        : existingBook.availableCopies;
+  }
+
+  const result = await booksCollection.updateOne(
+    updateFilter,
+    { $set: updates },
+    { collation: OWNER_COLLATION }
+  );
   if (result.matchedCount !== 1) {
-    return res.status(404).json({ error: "Book not found." });
+    return res.status(409).json({
+      error: "This book changed while you were editing. Refresh and try again.",
+    });
   }
 
   return res.json({ message: "Book updated successfully." });
@@ -203,39 +237,221 @@ async function deleteBook(req, res) {
   }
 
   const bookId = new ObjectId(req.params.id);
-  const book = await booksCollection.findOne({ _id: bookId });
+  const ownerFilter = { userMail: req.auth.userEmail };
+  const book = await booksCollection.findOne(
+    { _id: bookId, ...ownerFilter },
+    { collation: OWNER_COLLATION }
+  );
   if (!book) return res.status(404).json({ error: "Book not found." });
 
   const totalCopies = Number(book.totalCopies);
   const availableCopies =
     book.availableCopies === undefined ? totalCopies : Number(book.availableCopies);
   if (
-    validCopyCount(totalCopies) &&
-    Number.isInteger(availableCopies) &&
-    availableCopies < totalCopies
+    !validCopyCount(totalCopies) ||
+    !Number.isInteger(availableCopies) ||
+    availableCopies < 0 ||
+    availableCopies > totalCopies
   ) {
+    return res.status(409).json({
+      error: "This book has invalid copy information and cannot be deleted.",
+    });
+  }
+  if (availableCopies < totalCopies) {
     return res.status(409).json({
       error: "This book cannot be deleted while copies are borrowed.",
     });
   }
 
-  const result = await booksCollection.deleteOne({ _id: bookId });
+  const availabilityFilter =
+    book.availableCopies === undefined
+      ? { availableCopies: { $exists: false } }
+      : { availableCopies: book.availableCopies };
+  const result = await booksCollection.deleteOne(
+    {
+      _id: bookId,
+      ...ownerFilter,
+      totalCopies: book.totalCopies,
+      ...availabilityFilter,
+    },
+    { collation: OWNER_COLLATION }
+  );
   if (result.deletedCount !== 1) {
-    return res.status(404).json({ error: "Book not found." });
+    return res.status(409).json({
+      error: "This book changed while you were deleting it. Refresh and try again.",
+    });
   }
 
   return res.json({ message: "Book deleted successfully." });
 }
 
+async function listMyBorrows(req, res) {
+  const borrows = await borrowsCollection
+    .find({ userId: req.auth.userId, status: "active" })
+    .sort({ borrowedAt: -1 })
+    .toArray();
+
+  return res.json(
+    borrows.map((borrow) => ({
+      id: borrow._id.toString(),
+      bookId: borrow.bookId,
+      bookTitle: borrow.bookTitle,
+      bookImage: borrow.bookImage ?? null,
+      borrowedAt: borrow.borrowedAt.toISOString(),
+      dueAt: borrow.dueAt.toISOString(),
+    }))
+  );
+}
+
+async function createBorrow(req, res) {
+  if (
+    !req.body ||
+    typeof req.body !== "object" ||
+    Array.isArray(req.body) ||
+    typeof req.body.bookId !== "string" ||
+    !ObjectId.isValid(req.body.bookId)
+  ) {
+    return res.status(400).json({ error: "A valid book ID is required." });
+  }
+
+  const bookId = new ObjectId(req.body.bookId);
+  const bookIdString = bookId.toHexString();
+  const alreadyBorrowed = await borrowsCollection.findOne({
+    userId: req.auth.userId,
+    bookId: bookIdString,
+    status: "active",
+  });
+  if (alreadyBorrowed) {
+    return res.status(409).json({ error: "You already have this book borrowed." });
+  }
+
+  const book = await booksCollection.findOne({ _id: bookId });
+  if (!book) return res.status(404).json({ error: "Book not found." });
+
+  if (typeof book.availableCopies !== "number") {
+    const totalCopies = Number(book.totalCopies);
+    if (!Number.isInteger(totalCopies) || totalCopies < 0) {
+      return res.status(409).json({
+        error: "This book does not have copy availability configured.",
+      });
+    }
+
+    await booksCollection.updateOne(
+      { _id: bookId, availableCopies: { $exists: false } },
+      { $set: { availableCopies: totalCopies } }
+    );
+  }
+
+  const copyUpdate = await booksCollection.updateOne(
+    { _id: bookId, availableCopies: { $gt: 0 } },
+    { $inc: { availableCopies: -1 } }
+  );
+  if (copyUpdate.modifiedCount !== 1) {
+    return res.status(409).json({
+      error: "No copies of this book are currently available.",
+    });
+  }
+
+  const borrowedAt = new Date();
+  const dueAt = new Date(borrowedAt.getTime() + SEVEN_DAYS_IN_MS);
+  const borrowId = new ObjectId();
+  const bookTitle = String(book.bookTitle || book.title || "Untitled book");
+
+  try {
+    await borrowsCollection.insertOne({
+      _id: borrowId,
+      userId: req.auth.userId,
+      userName: req.auth.userName,
+      userEmail: req.auth.userEmail,
+      bookId: bookIdString,
+      bookTitle,
+      bookImage: book.bookImage || book.image || book.cover || undefined,
+      borrowedAt,
+      dueAt,
+      status: "active",
+      returnedAt: null,
+    });
+  } catch (error) {
+    await booksCollection.updateOne(
+      { _id: bookId },
+      { $inc: { availableCopies: 1 } }
+    );
+
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      error.code === 11000
+    ) {
+      return res.status(409).json({ error: "You already have this book borrowed." });
+    }
+
+    throw error;
+  }
+
+  return res.status(201).json({
+    id: borrowId.toHexString(),
+    bookTitle,
+    borrowedAt: borrowedAt.toISOString(),
+    dueAt: dueAt.toISOString(),
+  });
+}
+
+async function returnBorrow(req, res) {
+  if (!ObjectId.isValid(req.params.id)) {
+    return res.status(400).json({ error: "A valid borrow ID is required." });
+  }
+
+  const borrowId = new ObjectId(req.params.id);
+  const borrow = await borrowsCollection.findOne({
+    _id: borrowId,
+    userId: req.auth.userId,
+    status: "active",
+  });
+  if (!borrow) {
+    return res.status(404).json({ error: "Active borrow record not found." });
+  }
+
+  const returnedAt = new Date();
+  const borrowUpdate = await borrowsCollection.updateOne(
+    { _id: borrowId, userId: req.auth.userId, status: "active" },
+    { $set: { status: "returned", returnedAt } }
+  );
+  if (borrowUpdate.modifiedCount !== 1) {
+    return res.status(409).json({ error: "This book has already been returned." });
+  }
+
+  try {
+    const copyUpdate = await booksCollection.updateOne(
+      { _id: new ObjectId(borrow.bookId) },
+      { $inc: { availableCopies: 1 } }
+    );
+    if (copyUpdate.matchedCount !== 1) {
+      throw new Error("The associated book record could not be found.");
+    }
+  } catch (error) {
+    await borrowsCollection.updateOne(
+      { _id: borrowId, userId: req.auth.userId, status: "returned" },
+      { $set: { status: "active", returnedAt: null } }
+    );
+    throw error;
+  }
+
+  return res.json({ returned: true });
+}
+
 app.get("/", (_req, res) => {
   res.send("Server is running... Welcome to the BookNook API!");
 });
-app.get(["/api/books", "/all-books"], listBooks);
-app.get(["/api/books/latest", "/latest-books"], getLatestBooks);
-app.get(["/api/books/:id", "/api-books/:id"], getBook);
-app.post(["/api/books", "/api-books"], createBook);
-app.patch(["/api/books/:id", "/api-books/:id"], updateBook);
-app.delete(["/api/books/:id", "/api-books/:id"], deleteBook);
+app.get(["/api/books", "/books", "/all-books"], listBooks);
+app.get(["/api/books/latest", "/books/latest", "/latest-books"], getLatestBooks);
+app.get(["/api/books/:id", "/books/:id", "/api-books/:id"], getBook);
+app.post(["/api/books", "/books", "/api-books"], verifyToken, createBook);
+app.patch(["/api/books/:id", "/books/:id", "/api-books/:id"], verifyToken, updateBook);
+app.delete(["/api/books/:id", "/books/:id", "/api-books/:id"], verifyToken, deleteBook);
+app.get(["/api/borrows", "/borrows"], verifyToken, listMyBorrows);
+app.post(["/api/borrows", "/borrows"], verifyToken, createBorrow);
+app.delete(["/api/borrows/:id", "/borrows/:id"], verifyToken, returnBorrow);
 
 app.use((error, _req, res, _next) => {
   console.error("API request failed:", error);

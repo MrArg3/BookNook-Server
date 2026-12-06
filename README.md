@@ -20,6 +20,8 @@ The API supports book listings, latest arrivals, individual book details, and bo
 - **Create Books:** Add new books to the library through POST requests.
 - **Update Books:** Modify existing book information using PATCH requests.
 - **Delete Books:** Remove books from the library with borrowing-related validation.
+- **JWT Protection:** Require a Better Auth JWT for book writes and borrow operations.
+- **Borrow Management:** Borrow, list, and return books while maintaining copy counts.
 - **Data Integrity:** Prevent deletion of books that currently have borrowed copies.
 - **Borrowing Validation:** Prevent reducing the total number of copies below the number currently borrowed.
 - **Legacy Route Support:** Maintain compatibility with previously implemented API endpoints.
@@ -46,12 +48,18 @@ https://booknook-backend-tan.vercel.app
 
 | Method | Endpoint | Description |
 |---|---|---|
-| GET | `/api/books` | Retrieve all books |
-| GET | `/api/books/latest` | Retrieve the six newest books |
-| GET | `/api/books/:id` | Retrieve a single book |
-| POST | `/api/books` | Create a new book |
-| PATCH | `/api/books/:id` | Update book information |
-| DELETE | `/api/books/:id` | Delete a book |
+| GET | `/books` | Retrieve all books (public) |
+| GET | `/books/:id` | Retrieve a single book (public) |
+| POST | `/books` | Create a book (Bearer JWT required) |
+| PATCH | `/books/:id` | Update an owned book (Bearer JWT required) |
+| DELETE | `/books/:id` | Delete an owned book (Bearer JWT required) |
+| POST | `/borrows` | Borrow an available book (Bearer JWT required) |
+| GET | `/borrows` | List the authenticated user's active borrows (Bearer JWT required) |
+| DELETE | `/borrows/:id` | Return an owned borrow (Bearer JWT required) |
+| GET | `/api/books/latest` | Retrieve the six newest books (public) |
+
+The same routes are also available under the `/api` prefix (for example,
+`/api/books` and `/api/borrows`) for the BookNook client.
 
 ### Legacy Endpoints
 
@@ -97,8 +105,9 @@ GET /api/books/674abc123456789
 ### 4. Create a New Book
 
 ```http
-POST /api/books
+POST /books
 Content-Type: application/json
+Authorization: Bearer <Better Auth JWT>
 ```
 
 Example request body:
@@ -120,6 +129,7 @@ Example request body:
 ```http
 PATCH /api/books/:id
 Content-Type: application/json
+Authorization: Bearer <Better Auth JWT>
 ```
 
 Send the fields you want to update in the JSON request body.
@@ -128,9 +138,41 @@ Send the fields you want to update in the JSON request body.
 
 ```http
 DELETE /api/books/:id
+Authorization: Bearer <Better Auth JWT>
 ```
 
 A book cannot be deleted while copies are borrowed.
+
+### 7. Borrow a Book
+
+```http
+POST /borrows
+Content-Type: application/json
+Authorization: Bearer <Better Auth JWT>
+```
+
+```json
+{
+  "bookId": "MongoDB book ID"
+}
+```
+
+Users may have one active borrow per book. The API assigns a seven-day due date
+and decrements the book's available-copy count.
+
+### 8. List and Return Books
+
+```http
+GET /borrows
+Authorization: Bearer <Better Auth JWT>
+```
+
+Only the authenticated user's active borrows are returned. Return a book with:
+
+```http
+DELETE /borrows/:id
+Authorization: Bearer <Better Auth JWT>
+```
 
 ## 🚀 Getting Started
 
@@ -171,6 +213,7 @@ Create a `.env` file in the project root:
 
 ```env
 MONGODB_URI=your_mongodb_connection_string
+CLIENT_URL=http://localhost:3000
 PORT=7000
 ```
 
@@ -199,6 +242,7 @@ http://localhost:7000
 | Variable | Description |
 |---|---|
 | `MONGODB_URI` | MongoDB connection string |
+| `CLIENT_URL` | Frontend origin hosting Better Auth's `/api/auth/jwks` endpoint |
 | `PORT` | Local server port (default: 7000) |
 
 **Important:** Keep database credentials and other sensitive configuration values inside environment variables. Never commit your `.env` file to GitHub.
@@ -229,6 +273,8 @@ The API includes validation to maintain database consistency:
 - Uses appropriate HTTP status codes for successful and unsuccessful requests.
 - Returns JSON responses for API operations.
 - Provides an `error` message in unsuccessful responses.
+- Verifies Bearer JWTs against the frontend Better Auth JWKS endpoint and checks the `booknook-api` audience.
+- Uses the verified user ID and email for borrow ownership and book write ownership; client-supplied owner fields are not trusted.
 
 ### Response Format
 
@@ -266,9 +312,10 @@ For production deployment:
 
 1. Import the backend repository into Vercel.
 2. Configure the `MONGODB_URI` environment variable.
-3. Verify the deployment and database connection.
-4. Update the frontend API environment variable with the production API URL.
-5. Test the API endpoints after deployment.
+3. Configure `CLIENT_URL` as `https://book-nook-client-alpha.vercel.app`.
+4. Verify the deployment and database connection.
+5. Update the frontend API environment variable with the production API URL.
+6. Test the API endpoints after deployment.
 
 ---
 
