@@ -20,6 +20,12 @@ export async function connectToMongoDB() {
   return mongoClient;
 }
 
+
+const mongoClient = await connectToMongoDB();
+const db = mongoClient.db("booknook");
+const booksCollection = db.collection("books");
+
+
 function getPayload(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return { error: "Request body must be a JSON object." };
@@ -222,7 +228,7 @@ async function deleteBook(req, res) {
 }
 
 app.get("/", (_req, res) => {
-  res.send("Hello Friend!");
+  res.send("Server is running... Welcome to the BookNook API!");
 });
 app.get(["/api/books", "/all-books"], listBooks);
 app.get(["/api/books/latest", "/latest-books"], getLatestBooks);
@@ -239,10 +245,11 @@ app.use((error, _req, res, _next) => {
   });
 });
 
-const mongoClient = await connectToMongoDB();
-const db = mongoClient.db("booknook");
-const booksCollection = db.collection("books");
+
 
 app.listen(port, () => {
   console.log(`BookNook API listening on port ${port}.`);
 });
+
+
+export default app;
