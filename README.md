@@ -3,6 +3,11 @@
 The API stores books in the `booknook.books` MongoDB collection. Configure
 `MONGODB_URI` in the server environment before starting the API.
 
+
+## API URL
+
+- **Backend API:** https://booknook-backend-tan.vercel.app/
+
 ## Endpoints
 
 | Method | Path | Purpose |
