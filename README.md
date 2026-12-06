@@ -242,7 +242,7 @@ http://localhost:7000
 | Variable | Description |
 |---|---|
 | `MONGODB_URI` | MongoDB connection string |
-| `CLIENT_URL` | Frontend origin hosting Better Auth's `/api/auth/jwks` endpoint |
+| `CLIENT_URL` | Frontend origin hosting Better Auth's `/api/auth/jwks` endpoint; defaults to the live BookNook client in production and localhost in development |
 | `PORT` | Local server port (default: 7000) |
 
 **Important:** Keep database credentials and other sensitive configuration values inside environment variables. Never commit your `.env` file to GitHub.

@@ -29,15 +29,6 @@ const borrowsCollection = db.collection("borrows");
 const SEVEN_DAYS_IN_MS = 7 * 24 * 60 * 60 * 1000;
 const OWNER_COLLATION = { locale: "en", strength: 2 };
 
-await borrowsCollection.createIndex(
-  { userId: 1, bookId: 1 },
-  {
-    unique: true,
-    partialFilterExpression: { status: "active" },
-    name: "unique_active_borrow_per_user_book",
-  }
-);
-
 
 function getPayload(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -51,6 +42,8 @@ function getPayload(body) {
 
   return { data: Object.fromEntries(entries) };
 }
+
+
 
 function validateImageUrls(book) {
   for (const field of ["bookImage", "image", "cover"]) {
@@ -76,6 +69,35 @@ function validateImageUrls(book) {
 function validCopyCount(value) {
   return Number.isInteger(value) && value >= 1;
 }
+
+//JWT verification middleware is imported from middleware/verify-token.js and used in the routes that require authentication.
+const verifyToken = async (req, res, next) => {
+  const authHeader = req.headers.authorization;
+
+  if (!authHeader) {
+    return res.status(401).send({ msg: "Unauthorized!" });
+  }
+
+  const token = authHeader.split(" ")[1];
+
+  if (!token) {
+    return res.status(401).send({ msg: "Unauthorized!" });
+  }
+
+  const JWKS = createRemoteJWKSet(
+    new URL(`${process.env.CLIENT_URL}/api/auth/jwks`),
+  );
+
+  try {
+    const { payload } = await jwtVerify(token, JWKS);
+
+    next();
+  } catch (error) {
+    return res.status(500).send({ msg: "Server Error!" });
+  }
+};
+
+// END JWT verification middleware
 
 async function listBooks(_req, res) {
   const books = await booksCollection.find().sort({ _id: -1 }).toArray();
@@ -244,41 +266,50 @@ async function deleteBook(req, res) {
   );
   if (!book) return res.status(404).json({ error: "Book not found." });
 
-  const totalCopies = Number(book.totalCopies);
-  const availableCopies =
-    book.availableCopies === undefined ? totalCopies : Number(book.availableCopies);
-  if (
-    !validCopyCount(totalCopies) ||
-    !Number.isInteger(availableCopies) ||
-    availableCopies < 0 ||
-    availableCopies > totalCopies
-  ) {
-    return res.status(409).json({
-      error: "This book has invalid copy information and cannot be deleted.",
-    });
-  }
-  if (availableCopies < totalCopies) {
+  const activeBorrow = await borrowsCollection.findOne({
+    bookId: { $in: [bookId.toHexString(), bookId] },
+    status: "active",
+  });
+  if (activeBorrow) {
     return res.status(409).json({
       error: "This book cannot be deleted while copies are borrowed.",
     });
   }
 
-  const availabilityFilter =
-    book.availableCopies === undefined
+  const totalCopies = Number(book.totalCopies);
+  const availableCopies =
+    book.availableCopies === undefined ? totalCopies : Number(book.availableCopies);
+  if (
+    validCopyCount(totalCopies) &&
+    Number.isInteger(availableCopies) &&
+    availableCopies >= 0 &&
+    availableCopies <= totalCopies &&
+    availableCopies < totalCopies
+  ) {
+    return res.status(409).json({
+      error: "This book cannot be deleted while copies are borrowed.",
+    });
+  }
+
+  const copyCountFilter = {
+    ...(book.totalCopies === undefined
+      ? { totalCopies: { $exists: false } }
+      : { totalCopies: book.totalCopies }),
+    ...(book.availableCopies === undefined
       ? { availableCopies: { $exists: false } }
-      : { availableCopies: book.availableCopies };
+      : { availableCopies: book.availableCopies }),
+  };
   const result = await booksCollection.deleteOne(
     {
       _id: bookId,
       ...ownerFilter,
-      totalCopies: book.totalCopies,
-      ...availabilityFilter,
+      ...copyCountFilter,
     },
     { collation: OWNER_COLLATION }
   );
   if (result.deletedCount !== 1) {
     return res.status(409).json({
-      error: "This book changed while you were deleting it. Refresh and try again.",
+      error: "This book changed or was borrowed while you were deleting it. Refresh and try again.",
     });
   }
 
@@ -304,6 +335,15 @@ async function listMyBorrows(req, res) {
 }
 
 async function createBorrow(req, res) {
+  await borrowsCollection.createIndex(
+    { userId: 1, bookId: 1 },
+    {
+      unique: true,
+      partialFilterExpression: { status: "active" },
+      name: "unique_active_borrow_per_user_book",
+    }
+  );
+
   if (
     !req.body ||
     typeof req.body !== "object" ||
