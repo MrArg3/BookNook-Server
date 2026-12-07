@@ -217,7 +217,7 @@ async function updateBook(req, res) {
       currentAvailable < 0 ||
       currentAvailable > currentTotal
     ) {
-      return res.status(409).json({ error: "This book has invalid copy information." });
+      return res.status(409).json({ error: "This book has invalid copy information.." });
     }
 
     const borrowedCopies = currentTotal - currentAvailable;
@@ -481,7 +481,7 @@ async function returnBorrow(req, res) {
 }
 
 app.get("/", (_req, res) => {
-  res.send("Server is running... Welcome to the BookNook API!");
+  res.send("Server is running.... :) Welcome to the BookNook API!!");
 });
 app.get(["/api/books", "/books", "/all-books"], listBooks);
 app.get(["/api/books/latest", "/books/latest", "/latest-books"], getLatestBooks);

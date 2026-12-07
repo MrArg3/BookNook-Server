@@ -30,7 +30,7 @@ export async function verifyToken(req, res, next) {
     });
 
     if (typeof payload.sub !== "string" || typeof payload.email !== "string") {
-      return res.status(401).json({ msg: "Unauthorized!" });
+      return res.status(401).json({ msg: "Unauthorized!!!" });
     }
 
     req.auth = {
@@ -53,12 +53,12 @@ export async function verifyToken(req, res, next) {
         errorCode.startsWith("ERR_JWKS_") &&
         errorCode !== "ERR_JWKS_NO_MATCHING_KEY")
     ) {
-      console.error("Unable to verify tokens because the JWKS endpoint failed.");
+      console.error("Unable to verify the tokens because the JWKS endpoint failed.");
       return res
         .status(503)
         .json({ msg: "Authentication service unavailable." });
     }
 
-    return res.status(401).json({ msg: "Unauthorized!" });
+    return res.status(401).json({ msg: "Unauthorized!!!" });
   }
 }
