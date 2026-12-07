@@ -118,6 +118,7 @@ Example request body:
   "author": "F. Scott Fitzgerald",
   "bookImage": "https://example.com/book.jpg",
   "category": "Classic",
+  "book copies": "3",
   "description": "A classic American novel."
 }
 ```
