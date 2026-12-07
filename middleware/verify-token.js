@@ -16,7 +16,7 @@ function getJwks() {
   return jwks;
 }
 
-export async function verifyToken(req, res, next) {a
+export async function verifyToken(req, res, next) {
   const authorization = req.get("authorization");
   const match = authorization?.match(/^Bearer\s+(\S+)$/i);
 
