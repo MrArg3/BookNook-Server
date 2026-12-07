@@ -17,7 +17,7 @@ export async function connectToMongoDB() {
 
   const mongoClient = new MongoClient(process.env.MONGODB_URI);
   await mongoClient.connect();
-  console.log("Connected to MongoDB.");
+  console.log("Connected to MongoDB Database.");
   return mongoClient;
 }
 
@@ -98,7 +98,6 @@ function validCopyCount(value) {
 // };
 
 // END JWT verification middleware
-
 async function listBooks(_req, res) {
   const books = await booksCollection.find().sort({ _id: -1 }).toArray();
   res.json(books);
@@ -132,7 +131,7 @@ async function createBook(req, res) {
   book.userMail = req.auth.userEmail;
   const totalCopies = Number(book.totalCopies);
   if (!validCopyCount(totalCopies)) {
-    return res.status(400).json({ error: "totalCopies must be a positive whole number." });
+    return res.status(400).json({ error: "TotalCopies must be a positive whole number." });
   }
 
   const availableCopies =
@@ -143,7 +142,7 @@ async function createBook(req, res) {
     availableCopies > totalCopies
   ) {
     return res.status(400).json({
-      error: "availableCopies must be a whole number between zero and totalCopies.",
+      error: "available Copies must be a whole number between zero and totalCopies.",
     });
   }
 
@@ -501,11 +500,8 @@ app.use((error, _req, res, _next) => {
   });
 });
 
-
-
 app.listen(port, () => {
   console.log(`BookNook API listening on port ${port}.`);
 });
-
 
 export default app;
