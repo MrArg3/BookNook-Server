@@ -21,7 +21,6 @@ export async function connectToMongoDB() {
   return mongoClient;
 }
 
-
 const mongoClient = await connectToMongoDB();
 const db = mongoClient.db("booknook");
 const booksCollection = db.collection("books");
@@ -37,7 +36,7 @@ function getPayload(body) {
 
   const entries = Object.entries(body).filter(([key]) => key !== "_id");
   if (entries.some(([key]) => key === "__proto__" || key.startsWith("$") || key.includes("."))) {
-    return { error: "Book fields contain an invalid property name." };
+    return { error: "[Book fields contain an invalid property name.]" };
   }
 
   return { data: Object.fromEntries(entries) };

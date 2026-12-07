@@ -99,7 +99,7 @@ GET /api/books/:id
 Example:
 
 ```http
-GET /api/books/674abc123456789
+GET /api/books/333abc10101010
 ```
 
 ### 4. Create a New Book
